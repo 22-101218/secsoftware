@@ -1,0 +1,19 @@
+{
+  "name": "mini-whatsapp",
+  "version": "1.0.0",
+  "description": "Secure real-time messaging application with AES-256-GCM encryption, JWT auth, and replay protection",
+  "scripts": {
+    "install:server": "cd server && npm install",
+    "install:client": "cd client && npm install",
+    "install:all": "npm run install:server && npm run install:client",
+    "dev:server": "cd server && npm run dev",
+    "dev:client": "cd client && npm run dev",
+    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
+    "start": "cd server && npm start"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  },
+  "keywords": ["messaging", "security", "encryption", "aes-256-gcm", "jwt", "socket.io"],
+  "license": "MIT"
+}
