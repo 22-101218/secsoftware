@@ -234,8 +234,3 @@ Full descriptions, with status badges and links to the live demonstrations, are 
 - **Discussed only (DOCUMENTED)**: Diffie-Hellman key exchange (RSA-OAEP plays the same key-wrap role here), SSL/TLS deployment notes, STRIDE threat model, fuzzing / SAST / DAST CI integration.
 - **Not in this submission (OUT OF SCOPE)**: MFA / biometrics, OS-level isolation / sandboxing.
 
----
-
-## License
-
-Educational use. No license is granted for commercial use without permission.
