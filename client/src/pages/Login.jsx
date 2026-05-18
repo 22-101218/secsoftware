@@ -32,14 +32,12 @@ export default function Login() {
     <div className="auth-container">
       <div className="auth-card">
         <div className="auth-logo">
-          <div className="auth-logo-icon">🔐</div>
           <h1>Redacted</h1>
           <p>End-to-end encrypted messaging</p>
         </div>
 
         {error && (
           <div className="auth-error" id="login-error">
-            <span>⚠️</span>
             <span>{error}</span>
           </div>
         )}

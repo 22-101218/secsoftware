@@ -66,12 +66,11 @@ export default function Sidebar({
       {/* Header */}
       <div className="sidebar-header">
         <div className="sidebar-header-left">
-          <span className="sidebar-header-logo">🔐</span>
           <h2>Redacted</h2>
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
           <button className="security-btn" onClick={onShowSecurity} title="Security Report">
-            🛡️
+            Security
           </button>
           <button className="logout-btn" onClick={onLogout} id="logout-btn">
             Logout
@@ -85,13 +84,13 @@ export default function Sidebar({
           className={`sidebar-tab ${activeTab === 'users' ? 'active' : ''}`}
           onClick={() => onTabChange('users')}
         >
-          👤 Users
+          Users
         </button>
         <button
           className={`sidebar-tab ${activeTab === 'groups' ? 'active' : ''}`}
           onClick={() => onTabChange('groups')}
         >
-          👥 Groups
+          Groups
         </button>
       </div>
 

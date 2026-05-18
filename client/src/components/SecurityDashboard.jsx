@@ -2,6 +2,10 @@ import { useState, useEffect } from 'react';
 import { useSocket } from '../context/SocketContext';
 import { securityAPI } from '../services/api';
 import E2EE from '../services/e2ee';
+import TabAttacks from './security/TabAttacks';
+import TabCoverage from './security/TabCoverage';
+import JwtDecoder from './security/JwtDecoder';
+import InfoButton from './security/InfoButton';
 
 /**
  * SecurityDashboard — Live security audit report with CIA-triad + E2EE keypair showcase
@@ -22,6 +26,14 @@ export default function SecurityDashboard({ onClose }) {
 
   // Server-decrypt attempt
   const [serverAttempt, setServerAttempt] = useState(null);
+
+  // Top-level tab navigation: 0 Dashboard, 1 Crypto, 2 Attacks, 3 Auth, 4 Database, 5 Coverage
+  // For now Dashboard hosts the legacy content; new tabs are dedicated panels.
+  const [activeTab, setActiveTab] = useState(0);
+
+  // In-page modal for the Reset E2EE Keys flow (replaces window.confirm / alert).
+  const [resetModal, setResetModal] = useState(null); // null | 'confirm' | 'done' | 'error'
+  const [resetMsg, setResetMsg] = useState('');
 
   // Socket status tracking
   const [socketStatus, setSocketStatus] = useState({ connected: false, latency: 0, rooms: [] });
@@ -126,16 +138,19 @@ export default function SecurityDashboard({ onClose }) {
     }
   };
 
-  const resetE2EEKeys = async () => {
-    if (!window.confirm('Are you sure? This will delete your local E2EE keys and force re-login.\n\nAll messages will remain encrypted on the server, but you won\'t be able to decrypt them until you re-login.')) {
-      return;
-    }
+  // Open the in-page confirmation modal. The actual wipe runs only after the
+  // user confirms inside the styled dialog (no OS-level window.confirm).
+  const resetE2EEKeys = () => setResetModal('confirm');
+
+  const doResetE2EEKeys = () => {
     try {
       localStorage.removeItem('userKeys');
       localStorage.removeItem('userPublicKey');
-      alert('E2EE keys cleared. Please log out and log back in to generate new keys.');
+      setResetMsg('E2EE keys cleared. Please log out and log back in to generate new keys.');
+      setResetModal('done');
     } catch (e) {
-      alert('Error resetting keys: ' + e.message);
+      setResetMsg('Error resetting keys: ' + (e.message || String(e)));
+      setResetModal('error');
     }
   };
 
@@ -147,16 +162,16 @@ export default function SecurityDashboard({ onClose }) {
 
   const CheckRow = ({ label, value, ok }) => (
     <div className="sec-check-row">
-      <span className="sec-check-icon">{ok ? '✅' : '⚠️'}</span>
+      <span className="sec-check-icon" style={{color: ok ? 'var(--accent-primary)' : 'var(--text-danger)', fontWeight: 700, fontSize: 11}}>{ok ? 'OK' : '!'}</span>
       <span className="sec-check-label">{label}</span>
       <span className="sec-check-value">{String(value)}</span>
     </div>
   );
 
   const eventIcons = {
-    REGISTER: '📝', LOGIN_SUCCESS: '🟢', LOGIN_FAILED: '🔴', LOGOUT: '👋',
-    MESSAGE_SENT: '📨', REPLAY_BLOCKED: '🛡️', RATE_LIMITED: '🚦',
-    GROUP_CREATED: '👥', GROUP_MESSAGE_SENT: '👥',
+    REGISTER: '+', LOGIN_SUCCESS: 'IN', LOGIN_FAILED: 'X', LOGOUT: 'OUT',
+    MESSAGE_SENT: '>', REPLAY_BLOCKED: '!', RATE_LIMITED: '~',
+    GROUP_CREATED: 'G+', GROUP_MESSAGE_SENT: 'G>',
   };
 
   const eventColors = {
@@ -188,13 +203,13 @@ export default function SecurityDashboard({ onClose }) {
       case 'MESSAGE_SENT': {
         const enc = log.details?.encryption;
         if (enc) {
-          return `${user} sent an encrypted message at ${time}. The plaintext was encrypted using ${enc.algorithm} with a randomly generated 12-byte IV. The resulting ciphertext (${enc.ciphertextLength} characters) was stored in the database along with the IV and a 128-bit authentication tag for integrity verification. The original plaintext was NOT stored in the database (plaintextStored: ${enc.plaintextStored ? 'true ⚠️' : 'false ✅'}). Nonce "${log.details?.nonce}" ensures this message cannot be replayed.`;
+          return `${user} sent an encrypted message at ${time}. The plaintext was encrypted using ${enc.algorithm} with a randomly generated 12-byte IV. The resulting ciphertext (${enc.ciphertextLength} characters) was stored in the database along with the IV and a 128-bit authentication tag for integrity verification. The original plaintext was NOT stored in the database (plaintextStored: ${enc.plaintextStored ? 'true' : 'false'}). Nonce "${log.details?.nonce}" ensures this message cannot be replayed.`;
         }
         return `${user} sent a message at ${time}. Encryption details were not captured for this entry.`;
       }
 
       case 'REPLAY_BLOCKED':
-        return `⚠️ A potential replay attack was blocked at ${time} from IP ${ip}. Reason: ${log.details?.reason || 'unknown'}. The nonce "${log.details?.nonce || 'N/A'}" was either already used or the timestamp was outside the 30-second validity window. This is the replay protection system working as intended.`;
+        return `A potential replay attack was blocked at ${time} from IP ${ip}. Reason: ${log.details?.reason || 'unknown'}. The nonce "${log.details?.nonce || 'N/A'}" was either already used or the timestamp was outside the 30-second validity window. This is the replay protection system working as intended.`;
 
       case 'GROUP_CREATED':
         return `${user} created a new group at ${time}.`;
@@ -212,11 +227,11 @@ export default function SecurityDashboard({ onClose }) {
       <div className="security-dashboard" onClick={(e) => e.stopPropagation()}>
         <div className="sec-header">
           <div>
-            <h2>🛡️ Security Report</h2>
+            <h2>Security Report</h2>
             <p className="sec-sub">
               <span style={{
                 display: 'inline-block', width: 8, height: 8, borderRadius: '50%',
-                background: '#00a884', marginRight: 6, animation: 'pulse 1.5s infinite',
+                background: 'var(--accent-primary)', marginRight: 6, animation: 'pulse 1.5s infinite',
               }} />
               LIVE · auto-refresh every 3s
               {lastRefreshed && (
@@ -227,12 +242,53 @@ export default function SecurityDashboard({ onClose }) {
             </p>
           </div>
           <div className="sec-header-actions">
-            <button className="sec-refresh-btn" onClick={fetchReport} disabled={loading}>🔄 Refresh</button>
-            <button className="sec-close-btn" onClick={onClose}>✕</button>
+            <button className="sec-refresh-btn" onClick={fetchReport} disabled={loading}>Refresh</button>
+            <button className="sec-close-btn" onClick={onClose}>Close</button>
           </div>
         </div>
 
-        {loading ? (
+        {/* TAB STRIP */}
+        <div style={{
+          display: 'flex', gap: 4, padding: '0 16px', borderBottom: '1px solid var(--border-color)',
+          background: 'var(--bg-secondary)', overflowX: 'auto',
+        }}>
+          {['Dashboard', 'Attacks', 'JWT Decoder', 'Coverage'].map((label, i) => (
+            <button
+              key={i}
+              onClick={() => setActiveTab(i)}
+              style={{
+                background: 'transparent', border: 'none', cursor: 'pointer',
+                padding: '12px 14px', fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap',
+                color: activeTab === i ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                borderBottom: activeTab === i ? '2px solid var(--accent-primary)' : '2px solid transparent',
+                marginBottom: -1,
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* TAB CONTENT */}
+        {activeTab === 1 && <TabAttacks />}
+        {activeTab === 2 && (
+          <div style={{ padding: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 10 }}>
+              <strong style={{ color: 'var(--text-primary)', fontSize: 15 }}>JWT Decoder</strong>
+              <InfoButton infoKey="jwt" />
+            </div>
+            <JwtDecoder />
+          </div>
+        )}
+        {activeTab === 3 && <TabCoverage onJump={(i) => {
+          // Map Flutter tab indices (0..5) to React tabs:
+          // 0 Overview -> 0 Dashboard, 1 Crypto -> 0 Dashboard, 2 Attacks -> 1,
+          // 3 Auth -> 2 (JWT), 4 Database -> 0 Dashboard, 5 Coverage -> 3
+          const map = [0, 0, 1, 2, 0, 3];
+          setActiveTab(map[i] ?? 0);
+        }} />}
+
+        {activeTab === 0 && (loading ? (
           <div className="sec-loading"><div className="spinner" /> Loading report...</div>
         ) : error ? (
           <div className="sec-error">{error}</div>
@@ -240,8 +296,8 @@ export default function SecurityDashboard({ onClose }) {
           <div className="sec-content">
 
             {/* CIA TRIAD CHECKLIST */}
-            <div className="sec-section" style={{ background: 'linear-gradient(135deg, rgba(0,168,132,0.1) 0%, rgba(83,189,235,0.1) 100%)', border: '1px solid rgba(0,168,132,0.3)' }}>
-              <h3>🔐 CIA Triad Compliance</h3>
+            <div className="sec-section" style={{ background: 'rgba(255,45,139,0.05)', border: '1px solid rgba(255,45,139,0.25)', borderRadius: 10 }}>
+              <h3>CIA Triad Compliance</h3>
               <p className="sec-explanation">
                 Confidentiality: Messages encrypted end-to-end with AES-256-GCM. Server has no access to plaintext.
                 Integrity: HMAC-SHA256 signatures on every request + GCM auth tags on messages prevent tampering.
@@ -249,29 +305,29 @@ export default function SecurityDashboard({ onClose }) {
               </p>
               <div className="sec-cia-grid">
                 <div className="sec-cia-item">
-                  <div className="sec-cia-emoji">🔒</div>
+                  <div className="sec-cia-emoji" style={{fontSize: 28, fontWeight: 800, color: 'var(--accent-primary)', lineHeight: 1}}>C</div>
                   <div className="sec-cia-label">Confidentiality</div>
-                  <div className="sec-cia-check">✅ E2EE on all messages</div>
+                  <div className="sec-cia-check">E2EE on all messages</div>
                   <div className="sec-cia-detail">AES-256-GCM + RSA-OAEP</div>
                 </div>
                 <div className="sec-cia-item">
-                  <div className="sec-cia-emoji">✍️</div>
+                  <div className="sec-cia-emoji" style={{fontSize: 28, fontWeight: 800, color: 'var(--accent-primary)', lineHeight: 1}}>I</div>
                   <div className="sec-cia-label">Integrity</div>
-                  <div className="sec-cia-check">✅ HMAC + GCM auth tags</div>
+                  <div className="sec-cia-check">HMAC + GCM auth tags</div>
                   <div className="sec-cia-detail">HMAC-SHA256 on requests</div>
                 </div>
                 <div className="sec-cia-item">
-                  <div className="sec-cia-emoji">🟢</div>
+                  <div className="sec-cia-emoji" style={{fontSize: 28, fontWeight: 800, color: 'var(--accent-primary)', lineHeight: 1}}>A</div>
                   <div className="sec-cia-label">Availability</div>
-                  <div className="sec-cia-check">✅ Live socket connected</div>
+                  <div className="sec-cia-check">Live socket connected</div>
                   <div className="sec-cia-detail">{onlineCount} users online</div>
                 </div>
               </div>
             </div>
 
             {/* MY KEYPAIR CARD */}
-            <div className="sec-section" style={{ background: 'rgba(83,189,235,0.08)', border: '1px solid rgba(83,189,235,0.2)' }}>
-              <h3>🔑 Your E2EE Keypair</h3>
+            <div className="sec-section" style={{ background: 'rgba(255,128,171,0.06)', border: '1px solid rgba(255,128,171,0.25)', borderRadius: 10, padding: 14 }}>
+              <h3>Your E2EE Keypair</h3>
               <p className="sec-explanation">
                 Your 2048-bit RSA keypair is generated on login. The public key is stored on the server so others can wrap their messages to you.
                 Your private key is encrypted with PBKDF2(password) and stored encrypted on the server — only your browser can decrypt it.
@@ -280,13 +336,13 @@ export default function SecurityDashboard({ onClose }) {
                 <div className="sec-keypair-row">
                   <span className="sec-keypair-label">Public Key Status</span>
                   <span style={{ color: E2EE.publicKey ? '#00a884' : '#ef4444' }}>
-                    {E2EE.publicKey ? '✅ Loaded in memory' : '❌ Not loaded'}
+                    {E2EE.publicKey ? 'Loaded in memory' : 'Not loaded'}
                   </span>
                 </div>
                 <div className="sec-keypair-row">
                   <span className="sec-keypair-label">Private Key Status</span>
                   <span style={{ color: E2EE.privateKey ? '#00a884' : '#ef4444' }}>
-                    {E2EE.privateKey ? '✅ Loaded in memory' : '❌ Not loaded'}
+                    {E2EE.privateKey ? 'Loaded in memory' : 'Not loaded'}
                   </span>
                 </div>
                 <div className="sec-keypair-row">
@@ -315,15 +371,15 @@ export default function SecurityDashboard({ onClose }) {
                     onMouseEnter={(e) => e.target.style.background = 'rgba(239,68,68,0.3)'}
                     onMouseLeave={(e) => e.target.style.background = 'rgba(239,68,68,0.2)'}
                   >
-                    🗑️ Reset E2EE Keys
+                    Reset E2EE Keys
                   </button>
                 )}
               </div>
             </div>
 
             {/* LIVE SOCKET STATUS */}
-            <div className="sec-section" style={{ background: socketStatus.connected ? 'rgba(0,168,132,0.08)' : 'rgba(239,68,68,0.08)', border: `1px solid ${socketStatus.connected ? 'rgba(0,168,132,0.3)' : 'rgba(239,68,68,0.3)'}` }}>
-              <h3>🔌 Live Socket Connection</h3>
+            <div className="sec-section" style={{ background: socketStatus.connected ? 'rgba(255,45,139,0.05)' : 'rgba(239,68,68,0.06)', border: `1px solid ${socketStatus.connected ? 'rgba(255,45,139,0.25)' : 'rgba(239,68,68,0.3)'}`, borderRadius: 10, padding: 14 }}>
+              <h3>Live Socket Connection</h3>
               <div className="sec-socket-status">
                 <div className="sec-socket-row">
                   <span className="sec-socket-label">Status</span>
@@ -361,7 +417,7 @@ export default function SecurityDashboard({ onClose }) {
 
             {/* System */}
             <div className="sec-section">
-              <h3>⚙️ System Status</h3>
+              <h3>System Status</h3>
               <p className="sec-explanation">
                 The server is using {report.system.database}. Running for {report.system.uptime} on Node.js {report.system.nodeVersion}.
                 All user data, encrypted messages, and audit logs are persisted in Postgres via Supabase. With RLS disabled, access control is enforced in the Node.js layer (JWT + HMAC + replay protection).
@@ -373,7 +429,7 @@ export default function SecurityDashboard({ onClose }) {
 
             {/* Users */}
             <div className="sec-section">
-              <h3>👥 Users</h3>
+              <h3>Users</h3>
               <p className="sec-explanation">
                 There {report.users.total === 1 ? 'is' : 'are'} {report.users.total} registered user{report.users.total !== 1 ? 's' : ''} in the system.
                 Currently {report.users.online} {report.users.online === 1 ? 'is' : 'are'} online and {report.users.offline} {report.users.offline === 1 ? 'is' : 'are'} offline.
@@ -388,23 +444,23 @@ export default function SecurityDashboard({ onClose }) {
 
             {/* End-to-End Encryption */}
             <div className="sec-section">
-              <h3>🔐 End-to-End Encryption <StatusBadge status={report.encryption.status} /></h3>
+              <h3>End-to-End Encryption <StatusBadge status={report.encryption.status} /></h3>
               <p className="sec-explanation">
                 Messages are encrypted <strong>in your browser</strong> before being sent. The server only ever sees ciphertext.
                 The scheme is hybrid: a fresh {report.encryption.keyLength || 'AES-256'} symmetric key is generated for each message and used to encrypt the body with {report.encryption.ivLength} IV and {report.encryption.authTagLength} GCM authentication tag. That symmetric key is then wrapped using each recipient's RSA-OAEP-2048 public key — for groups, one wrap per member (per-recipient envelope).
                 Your private RSA key never leaves your device in plaintext: it is encrypted under a PBKDF2-derived key from your password before being uploaded, so the server cannot read it.
                 {report.encryption.serverCanDecrypt === false
-                  ? ' The server has cryptographically no way to read your messages. Use the "Try to read this as the server" button below to verify.'
-                  : ' ⚠️ Server-side decryption appears possible — E2EE may not be configured correctly.'}
+                  ? ' The server has cryptographically no way to read your messages.'
+                  : ' Server-side decryption appears possible — E2EE may not be configured correctly.'}
               </p>
               <CheckRow label="Mode" value={report.encryption.mode || 'End-to-End'} ok />
               <CheckRow label="Algorithm" value={report.encryption.algorithm} ok />
               <CheckRow label="IV Length" value={report.encryption.ivLength} ok />
               <CheckRow label="Auth Tag" value={report.encryption.authTagLength} ok />
-              <CheckRow label="Server can decrypt?" value={report.encryption.serverCanDecrypt ? 'YES ⚠️' : 'NO ✅'} ok={!report.encryption.serverCanDecrypt} />
+              <CheckRow label="Server can decrypt?" value={report.encryption.serverCanDecrypt ? 'YES' : 'NO'} ok={!report.encryption.serverCanDecrypt} />
               <CheckRow label="Private key storage" value={report.encryption.privateKeyStorage || ''} ok />
               <CheckRow label="Messages Encrypted" value={report.messages.allEncrypted || report.messages.total === 0 ? 'Yes' : 'No'} ok={report.messages.allEncrypted || report.messages.total === 0} />
-              <CheckRow label="Plaintext in DB" value={report.messages.plaintextInDb ? 'YES ⚠️' : 'No'} ok={!report.messages.plaintextInDb} />
+              <CheckRow label="Plaintext in DB" value={report.messages.plaintextInDb ? 'YES' : 'No'} ok={!report.messages.plaintextInDb} />
               {report.messages.sampleCiphertext && (
                 <div className="sec-ciphertext">
                   <span className="sec-check-label">Sample ciphertext from database:</span>
@@ -416,7 +472,7 @@ export default function SecurityDashboard({ onClose }) {
             {/* HMAC Request Signing */}
             {report.hmac && (
               <div className="sec-section">
-                <h3>✍️ HMAC Request Signing <StatusBadge status={report.hmac.status} /></h3>
+                <h3>HMAC Request Signing <StatusBadge status={report.hmac.status} /></h3>
                 <p className="sec-explanation">
                   Every authenticated API call is signed client-side with {report.hmac.algorithm} over METHOD + PATH + BODY + TIMESTAMP using a per-user secret issued at registration.
                   The server recomputes the signature with the stored secret and rejects requests whose signature does not match — proving the body was not modified by any party that lacks the per-user secret. Timestamps outside ±{report.hmac.windowSeconds}s are also rejected.
@@ -430,7 +486,7 @@ export default function SecurityDashboard({ onClose }) {
 
             {/* Live E2EE Demo */}
             <div className="sec-section">
-              <h3>🔬 Live E2EE Demo</h3>
+              <h3>Live E2EE Demo</h3>
               <p className="sec-explanation">
                 Type a message and watch the hybrid pipeline run in your browser. Nothing leaves this tab — this is the same math used for real messages.
               </p>
@@ -441,7 +497,7 @@ export default function SecurityDashboard({ onClose }) {
                   placeholder="Plaintext"
                   style={{ flex: 1, padding: '8px 10px', background: '#1f2c34', color: '#e9edef', border: '1px solid #2a3942', borderRadius: 6 }}
                 />
-                <button className="sec-refresh-btn" onClick={runDemo}>🔐 Encrypt → Decrypt</button>
+                <button className="sec-refresh-btn" onClick={runDemo}>Encrypt → Decrypt</button>
               </div>
               {demoError && <div className="sec-error">{demoError}</div>}
               {demoOut && (
@@ -454,7 +510,7 @@ export default function SecurityDashboard({ onClose }) {
                   <div className="audit-detail-row"><span className="audit-detail-key">6. Wrapped key (RSA-OAEP)</span><code className="audit-code">{demoOut.wrapped}</code></div>
                   {demoRecovered && (
                     <div className="audit-detail-row" style={{ background: 'rgba(0,168,132,0.15)', padding: 8, borderRadius: 6 }}>
-                      <span className="audit-detail-key">✅ Recovered</span>
+                      <span className="audit-detail-key">Recovered</span>
                       <span style={{ color: '#e9edef' }}>{demoRecovered}</span>
                     </div>
                   )}
@@ -465,7 +521,7 @@ export default function SecurityDashboard({ onClose }) {
             {/* Database Snapshot */}
             {snapshot && (
               <div className="sec-section">
-                <h3>📦 Database Snapshot</h3>
+                <h3>Database Snapshot</h3>
                 <p className="sec-explanation">
                   Real rows from the Postgres tables. Notice: no plaintext passwords (just bcrypt hashes — redacted), no plaintext private keys (just AES-GCM blobs), and no plaintext messages (just ciphertext + a JSON map of RSA-wrapped symmetric keys).
                 </p>
@@ -504,24 +560,17 @@ export default function SecurityDashboard({ onClose }) {
                         </div>
                       );
                     })}
-                    <button
-                      className="sec-refresh-btn"
-                      style={{ background: 'rgba(239,68,68,0.2)', color: '#ef4444', marginTop: 8 }}
-                      onClick={() => tryServerDecrypt(m.id)}
-                    >
-                      🐛 Try to read this as the server
-                    </button>
                   </div>
                 ))}
 
-                {serverAttempt && serverAttempt.serverAttempt && (
+                {false && serverAttempt && serverAttempt.serverAttempt && (
                   <div style={{
                     marginTop: 12, padding: 12, borderRadius: 8,
                     background: serverAttempt.serverAttempt.ok ? 'rgba(239,68,68,0.15)' : 'rgba(0,168,132,0.15)',
                     border: `1px solid ${serverAttempt.serverAttempt.ok ? '#ef4444' : '#00a884'}`,
                   }}>
                     <strong style={{ color: serverAttempt.serverAttempt.ok ? '#ef4444' : '#00a884' }}>
-                      {serverAttempt.serverAttempt.ok ? '⚠️ Server CAN decrypt — E2EE broken!' : '✅ Server CANNOT decrypt — E2EE works'}
+                      {serverAttempt.serverAttempt.ok ? 'Server CAN decrypt — E2EE broken!' : 'Server CANNOT decrypt — E2EE works'}
                     </strong>
                     <p style={{ marginTop: 6, color: '#e9edef', fontSize: 13 }}>
                       {serverAttempt.serverAttempt.explanation || serverAttempt.serverAttempt.error}
@@ -533,7 +582,7 @@ export default function SecurityDashboard({ onClose }) {
 
             {/* Authentication */}
             <div className="sec-section">
-              <h3>🔑 Authentication</h3>
+              <h3>Authentication</h3>
               <p className="sec-explanation">
                 Users authenticate using {report.authentication.method}. Upon successful login, the server issues a signed token that expires after {report.authentication.tokenExpiry}.
                 The token contains only the user's ID — no sensitive data like passwords or emails.
@@ -550,12 +599,12 @@ export default function SecurityDashboard({ onClose }) {
 
             {/* Replay Protection */}
             <div className="sec-section">
-              <h3>🛡️ Replay Protection <StatusBadge status={report.replayProtection.status} /></h3>
+              <h3>Replay Protection <StatusBadge status={report.replayProtection.status} /></h3>
               <p className="sec-explanation">
                 Every message includes a UUID v4 nonce (a unique random identifier) and a timestamp.
                 The server rejects messages if: (1) the nonce has already been used (duplicate = possible replay attack), or (2) the timestamp is older than 30 seconds (stale = captured and delayed message).
                 {report.replayProtection.totalMessages > 0
-                  ? ` Out of ${report.replayProtection.totalMessages} messages, ${report.replayProtection.totalNonces} unique nonces were found. ${report.replayProtection.allUnique ? 'All nonces are unique — no replays detected.' : '⚠️ Some nonces may be duplicated.'}`
+                  ? ` Out of ${report.replayProtection.totalMessages} messages, ${report.replayProtection.totalNonces} unique nonces were found. ${report.replayProtection.allUnique ? 'All nonces are unique — no replays detected.' : 'Some nonces may be duplicated.'}`
                   : ' No messages processed yet.'}
               </p>
               <CheckRow label="Method" value={report.replayProtection.method} ok />
@@ -566,7 +615,7 @@ export default function SecurityDashboard({ onClose }) {
 
             {/* Rate Limiting */}
             <div className="sec-section">
-              <h3>🚦 Rate Limiting <StatusBadge status={report.rateLimiting.status} /></h3>
+              <h3>Rate Limiting <StatusBadge status={report.rateLimiting.status} /></h3>
               <p className="sec-explanation">
                 Authentication endpoints are limited to {report.rateLimiting.authEndpoints}. The limit is tracked per user (email + IP combination), so locking one account does not affect other accounts — even on the same network.
                 General API endpoints are limited to {report.rateLimiting.generalEndpoints} to prevent denial-of-service attacks.
@@ -578,7 +627,7 @@ export default function SecurityDashboard({ onClose }) {
 
             {/* Headers */}
             <div className="sec-section">
-              <h3>📋 HTTP Headers <StatusBadge status={report.headers.helmet} /></h3>
+              <h3>HTTP Headers <StatusBadge status={report.headers.helmet} /></h3>
               <p className="sec-explanation">
                 The Helmet.js middleware automatically sets security-related HTTP headers on every response.
                 "X-Content-Type-Options: {report.headers.contentTypeOptions}" prevents browsers from MIME-type sniffing.
@@ -593,7 +642,7 @@ export default function SecurityDashboard({ onClose }) {
 
             {/* Input Validation */}
             <div className="sec-section">
-              <h3>✅ Input Validation <StatusBadge status={report.inputValidation.status} /></h3>
+              <h3>Input Validation <StatusBadge status={report.inputValidation.status} /></h3>
               <p className="sec-explanation">
                 All user input is validated and sanitized using {report.inputValidation.library} before processing.
                 Password policy enforces: {report.inputValidation.passwordPolicy}.
@@ -607,7 +656,7 @@ export default function SecurityDashboard({ onClose }) {
             {/* AUDIT LOG */}
             {report.auditLog && (
               <div className="sec-section">
-                <h3>📜 Activity Log ({report.auditLog.totalEvents} events)</h3>
+                <h3>Activity Log ({report.auditLog.totalEvents} events)</h3>
                 <p className="sec-explanation">
                   Every security-relevant operation is recorded below. This includes user registrations, login attempts (successful and failed), messages sent (with encryption proof), and any blocked replay attacks.
                   Click on any entry to expand it and see the full technical details, including cryptographic evidence that encryption was applied.
@@ -666,7 +715,7 @@ export default function SecurityDashboard({ onClose }) {
                                   <div className="audit-detail-row">
                                     <span className="audit-detail-key">Plaintext Stored</span>
                                     <span style={{ color: value.plaintextStored ? '#ef4444' : '#00a884' }}>
-                                      {value.plaintextStored ? 'YES ⚠️' : 'NO ✅'}
+                                      {value.plaintextStored ? 'YES' : 'NO'}
                                     </span>
                                   </div>
                                 </div>
@@ -692,10 +741,60 @@ export default function SecurityDashboard({ onClose }) {
 
             <div className="sec-footer">
               <p>Report generated: {new Date(report.generatedAt).toLocaleString()}</p>
-              <p>Total messages: {report.messages.total} | All encrypted: {report.messages.allEncrypted || report.messages.total === 0 ? '✅' : '❌'}</p>
+              <p>Total messages: {report.messages.total} | All encrypted: {report.messages.allEncrypted || report.messages.total === 0 ? 'yes' : 'no'}</p>
             </div>
           </div>
-        ) : null}
+        ) : null)}
+
+        {/* RESET-KEYS IN-PAGE MODAL (replaces window.confirm + alert) */}
+        {resetModal && (
+          <div
+            onClick={() => setResetModal(null)}
+            style={{
+              position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              zIndex: 10000, padding: 16,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: 'var(--bg-secondary)', borderRadius: 12,
+                padding: 22, maxWidth: 460, width: '100%',
+                border: '1px solid var(--border-color)',
+                boxShadow: '0 12px 50px rgba(0,0,0,0.55)',
+              }}
+            >
+              <h3 style={{ color: 'var(--text-primary)', margin: '0 0 10px', fontSize: 16, fontWeight: 700 }}>
+                {resetModal === 'confirm' ? 'Reset E2EE Keys?' : resetModal === 'done' ? 'Keys cleared' : 'Reset failed'}
+              </h3>
+              <p style={{ color: 'var(--text-secondary)', margin: '0 0 16px', fontSize: 13.5, lineHeight: 1.5 }}>
+                {resetModal === 'confirm'
+                  ? 'This will delete your local E2EE keys and force a re-login. Messages already on the server stay encrypted; you will not be able to decrypt past messages until you re-login.'
+                  : resetMsg}
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                {resetModal === 'confirm' ? (
+                  <>
+                    <button
+                      onClick={() => setResetModal(null)}
+                      style={{ background: 'var(--bg-tertiary)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', padding: '8px 14px', borderRadius: 6, cursor: 'pointer', fontSize: 13, fontWeight: 600 }}
+                    >Cancel</button>
+                    <button
+                      onClick={doResetE2EEKeys}
+                      style={{ background: 'var(--text-danger)', color: '#fff', border: 'none', padding: '8px 14px', borderRadius: 6, cursor: 'pointer', fontSize: 13, fontWeight: 600 }}
+                    >Reset Keys</button>
+                  </>
+                ) : (
+                  <button
+                    onClick={() => setResetModal(null)}
+                    style={{ background: 'var(--accent-primary)', color: '#fff', border: 'none', padding: '8px 14px', borderRadius: 6, cursor: 'pointer', fontSize: 13, fontWeight: 600 }}
+                  >OK</button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

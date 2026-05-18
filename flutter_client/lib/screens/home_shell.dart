@@ -59,7 +59,7 @@ class _HomeShellState extends State<HomeShell> {
             colors: [AppColors.accentPrimary, AppColors.accentSecondary],
           ).createShader(bounds),
           child: const Text(
-            '🔒 SecureChat',
+            'REDACTED',
             style: TextStyle(
               fontWeight: FontWeight.w700,
               fontSize: 18,

@@ -1,5 +1,5 @@
 -- ============================================================
--- SecureChat — Supabase Migration (MongoDB → PostgreSQL)
+-- REDACTED — Supabase Migration (MongoDB → PostgreSQL)
 -- Run this in: Supabase Dashboard → SQL Editor → New Query
 -- ============================================================
 
@@ -108,10 +108,17 @@ CREATE TRIGGER groups_updated_at
   BEFORE UPDATE ON groups
   FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 
--- Disable Row Level Security on all tables
--- (We use our own JWT auth in the Node.js layer)
 ALTER TABLE users        DISABLE ROW LEVEL SECURITY;
 ALTER TABLE groups       DISABLE ROW LEVEL SECURITY;
 ALTER TABLE group_members DISABLE ROW LEVEL SECURITY;
 ALTER TABLE messages     DISABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs   DISABLE ROW LEVEL SECURITY;
+
+
+
+
+TRUNCATE TABLE messages       RESTART IDENTITY CASCADE;
+TRUNCATE TABLE group_members  RESTART IDENTITY CASCADE;
+TRUNCATE TABLE groups         RESTART IDENTITY CASCADE;
+TRUNCATE TABLE audit_logs     RESTART IDENTITY CASCADE;
+TRUNCATE TABLE users          RESTART IDENTITY CASCADE;

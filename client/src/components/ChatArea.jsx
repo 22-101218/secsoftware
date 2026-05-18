@@ -76,11 +76,11 @@ export default function ChatArea({ selectedUser, messages, onSendMessage, isTypi
     return (
       <div className="chat-area">
         <div className="no-chat-selected">
-          <div className="no-chat-icon">💬</div>
+          <div className="no-chat-icon">💭</div>
           <h3>Welcome to Redacted</h3>
           <p>Select a user or group from the sidebar to start a secure, encrypted conversation.</p>
           <div className="secure-badge">
-            <span>🔒</span>
+            <span>Lock</span>
             <span>AES-256-GCM Encrypted</span>
           </div>
         </div>
@@ -105,7 +105,7 @@ export default function ChatArea({ selectedUser, messages, onSendMessage, isTypi
           className="user-avatar user-avatar-small"
           style={{ backgroundColor: selectedUser.avatarColor || '#6C5CE7' }}
         >
-          {isGroup ? '👥' : selectedUser.username.charAt(0).toUpperCase()}
+          {isGroup ? 'G' : selectedUser.username.charAt(0).toUpperCase()}
         </div>
         <div className="chat-header-info">
           <h3>{selectedUser.username}</h3>
@@ -114,7 +114,7 @@ export default function ChatArea({ selectedUser, messages, onSendMessage, isTypi
           </p>
         </div>
         <div className="secure-badge">
-          <span>🔒</span>
+          <span>Lock</span>
           <span>Encrypted</span>
         </div>
       </div>
@@ -126,7 +126,7 @@ export default function ChatArea({ selectedUser, messages, onSendMessage, isTypi
             flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
             color: 'var(--text-muted)', fontSize: '0.85rem',
           }}>
-            <p>{isGroup ? 'No messages yet. Start the group conversation! 👥' : 'No messages yet. Say hello! 👋'}</p>
+            <p>{isGroup ? 'No messages yet. Start the group conversation!' : 'No messages yet. Say hello!'}</p>
           </div>
         ) : (
           messages.map((msg) => (

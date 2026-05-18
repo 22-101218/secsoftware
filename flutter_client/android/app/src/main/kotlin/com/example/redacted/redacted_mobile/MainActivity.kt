@@ -1,4 +1,4 @@
-package com.example.miniwhatsapp.mini_whatsapp_mobile
+package com.example.redacted.redacted_mobile
 
 import io.flutter.embedding.android.FlutterActivity
 

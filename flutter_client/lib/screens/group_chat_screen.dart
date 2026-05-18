@@ -37,13 +37,17 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     _load();
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => _refresh());
     _msgSub = SocketService.instance.onMessage.listen((raw) {
-      final receiverId = raw['receiver']?.toString();
-      if (receiverId == _groupId && mounted) {
+      try {
+        final receiverId = raw['receiver']?.toString();
+        if (receiverId != _groupId || !mounted) return;
         final msg = raw['ciphertext'] != null
             ? AuthService.instance.decryptIncoming(raw)
             : raw;
         setState(() => _messages.add(msg));
         _scrollToBottom();
+      } catch (e) {
+        // ignore: avoid_print
+        print('[group_chat] incoming msg error: $e');
       }
     });
 
@@ -57,13 +61,41 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   Future<void> _refresh() async {
-    final msgs = await AuthService.instance.getGroupMessages(_groupId);
-    if (!mounted) return;
-    setState(() => _messages = msgs);
+    try {
+      final msgs = await AuthService.instance.getGroupMessages(_groupId);
+      if (!mounted) return;
+      // Merge by _id so a transient poll never wipes the screen
+      final byId = <String, Map<String, dynamic>>{};
+      for (final m in _messages) {
+        final id = m['_id']?.toString();
+        if (id != null) byId[id] = m;
+      }
+      for (final m in msgs) {
+        final id = m['_id']?.toString();
+        if (id != null) byId[id] = m;
+      }
+      // Drop optimistic placeholders whose real counterpart arrived
+      final realServerIds = msgs.map((m) => m['_id']?.toString()).whereType<String>().toSet();
+      byId.removeWhere((k, v) {
+        if (!k.startsWith('opt_')) return false;
+        final content = v['content']?.toString();
+        return content != null &&
+            msgs.any((m) => m['content']?.toString() == content && realServerIds.contains(m['_id']?.toString()));
+      });
+      final merged = byId.values.toList()
+        ..sort((a, b) => (a['createdAt']?.toString() ?? '').compareTo(b['createdAt']?.toString() ?? ''));
+      setState(() => _messages = merged);
+    } catch (_) {/* silent */}
   }
 
   Future<void> _load() async {
-    final msgs = await AuthService.instance.getGroupMessages(_groupId);
+    List<Map<String, dynamic>> msgs = const [];
+    try {
+      msgs = await AuthService.instance.getGroupMessages(_groupId);
+    } catch (e) {
+      // ignore: avoid_print
+      print('[group_chat] _load error: $e');
+    }
     if (!mounted) return;
     setState(() {
       _messages = msgs;
@@ -137,9 +169,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   }
 
   bool _isMine(Map<String, dynamic> msg) {
-    final sid =
-        (msg['sender'] as Map?)?['_id']?.toString() ?? msg['sender']?.toString();
-    return sid == _myId;
+    try {
+      final s = msg['sender'];
+      final sid = s is Map ? s['_id']?.toString() : s?.toString();
+      return sid == _myId;
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
@@ -214,11 +250,16 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                           child: TypingIndicator(),
                         );
                       }
-                      return MessageBubble(
-                        message: _messages[i],
-                        isMine: _isMine(_messages[i]),
-                        isGroup: true,
-                      );
+                      // Defensive: a malformed entry must never crash the whole chat
+                      try {
+                        return MessageBubble(
+                          message: _messages[i],
+                          isMine: _isMine(_messages[i]),
+                          isGroup: true,
+                        );
+                      } catch (_) {
+                        return const SizedBox.shrink();
+                      }
                     },
                   ),
           ),

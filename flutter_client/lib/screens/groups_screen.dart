@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
 import '../services/socket_service.dart';
@@ -16,11 +17,19 @@ class GroupsScreen extends StatefulWidget {
 class _GroupsScreenState extends State<GroupsScreen> {
   List<Map<String, dynamic>> _groups = [];
   bool _loading = true;
+  Timer? _autoRefresh;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _autoRefresh = Timer.periodic(const Duration(seconds: 5), (_) => _silentRefresh());
+  }
+
+  @override
+  void dispose() {
+    _autoRefresh?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -31,6 +40,14 @@ class _GroupsScreenState extends State<GroupsScreen> {
         _loading = false;
       });
     }
+  }
+
+  Future<void> _silentRefresh() async {
+    try {
+      final groups = await AuthService.instance.getGroups();
+      if (!mounted) return;
+      setState(() => _groups = groups);
+    } catch (_) {/* silent */}
   }
 
   Future<void> _showCreateDialog() async {

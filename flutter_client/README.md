@@ -1,6 +1,6 @@
-# mini_whatsapp_mobile
+# redacted_mobile
 
-Mini WhatsApp mobile client
+REDACTED mobile client
 
 ## Getting Started
 

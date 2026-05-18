@@ -44,9 +44,42 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _refresh() async {
-    final msgs = await AuthService.instance.getMessages(_peerId);
-    if (!mounted) return;
-    setState(() => _messages = msgs);
+    try {
+      final msgs = await AuthService.instance.getMessages(_peerId);
+      if (!mounted) return;
+      // Merge by _id so optimistic / locally-added messages aren't wiped
+      // when a transient poll returns fewer rows than expected.
+      final byId = <String, Map<String, dynamic>>{};
+      for (final m in _messages) {
+        final id = m['_id']?.toString();
+        if (id != null) byId[id] = m;
+      }
+      for (final m in msgs) {
+        final id = m['_id']?.toString();
+        if (id != null) byId[id] = m; // server copy wins for real rows
+      }
+      // Drop optimistic placeholders whose real version arrived
+      final realIds = msgs.map((m) => m['_id']?.toString()).whereType<String>().toSet();
+      byId.removeWhere((k, v) => k.startsWith('opt_') && _hasRealCounterpart(v, realIds, msgs));
+      final merged = byId.values.toList()
+        ..sort((a, b) => (a['createdAt']?.toString() ?? '').compareTo(b['createdAt']?.toString() ?? ''));
+      setState(() => _messages = merged);
+    } catch (_) {/* silent — don't wipe chat on transient errors */}
+  }
+
+  bool _hasRealCounterpart(Map<String, dynamic> opt, Set<String> realIds, List<Map<String, dynamic>> server) {
+    // Heuristic: an optimistic msg has a real counterpart if any server msg
+    // has the same sender + content + createdAt within a few seconds.
+    final optContent = opt['content']?.toString();
+    final optTs = DateTime.tryParse(opt['createdAt']?.toString() ?? '');
+    if (optContent == null || optTs == null) return false;
+    for (final r in server) {
+      if (r['content']?.toString() == optContent) {
+        final rTs = DateTime.tryParse(r['createdAt']?.toString() ?? '');
+        if (rTs != null && rTs.difference(optTs).inSeconds.abs() < 10) return true;
+      }
+    }
+    return false;
   }
 
   Future<void> _load() async {
@@ -62,8 +95,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _listenSockets() {
     _msgSub = SocketService.instance.onMessage.listen((raw) {
-      final senderId =
-          (raw['sender'] as Map?)?['_id']?.toString() ?? raw['sender']?.toString();
+      final s = raw['sender'];
+      final senderId = s is Map ? s['_id']?.toString() : s?.toString();
       final receiverId = raw['receiver']?.toString();
       final isForThisChat =
           (senderId == _peerId && (receiverId == _myId || receiverId == null)) ||
@@ -80,19 +113,24 @@ class _ChatScreenState extends State<ChatScreen> {
     });
 
     _typingSub = SocketService.instance.onTyping.listen((id) {
-      if (id == _peerId && mounted) setState(() => _peerTyping = true);
+      // Only show indicator if it's the PEER typing — never our own user id
+      if (id == _peerId && id != _myId && mounted) {
+        setState(() => _peerTyping = true);
+      }
     });
 
     _stopTypingSub = SocketService.instance.onStopTyping.listen((id) {
-      if (id == _peerId && mounted) setState(() => _peerTyping = false);
+      if (id == _peerId && id != _myId && mounted) {
+        setState(() => _peerTyping = false);
+      }
     });
 
     _readSub = SocketService.instance.onRead.listen((byId) {
       if (byId == _peerId && mounted) {
         setState(() {
           for (final msg in _messages) {
-            final sid =
-                (msg['sender'] as Map?)?['_id']?.toString() ?? msg['sender']?.toString();
+            final s = msg['sender'];
+            final sid = s is Map ? s['_id']?.toString() : s?.toString();
             if (sid == _myId) msg['read'] = true;
           }
         });
@@ -170,9 +208,13 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   bool _isMine(Map<String, dynamic> msg) {
-    final sid =
-        (msg['sender'] as Map?)?['_id']?.toString() ?? msg['sender']?.toString();
-    return sid == _myId;
+    try {
+      final s = msg['sender'];
+      final sid = s is Map ? s['_id']?.toString() : s?.toString();
+      return sid == _myId;
+    } catch (_) {
+      return false;
+    }
   }
 
   @override

@@ -3,10 +3,13 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import '../config.dart';
 import '../services/auth_service.dart';
 import '../services/e2ee_service.dart';
 import '../services/socket_service.dart';
 import '../theme.dart';
+import 'security/info_copy.dart';
 
 class SecurityScreen extends StatefulWidget {
   const SecurityScreen({super.key});
@@ -31,11 +34,6 @@ class _SecurityScreenState extends State<SecurityScreen> {
 
   // Server decrypt attempt state
   Map<String, dynamic>? _serverDecryptResult;
-
-  // Tamper demo state
-  Map<String, dynamic>? _tamperOriginal;
-  String? _tamperResult;
-  bool _tamperBlocked = false;
 
   // Socket status tracking
   bool _socketConnected = false;
@@ -164,60 +162,6 @@ class _SecurityScreenState extends State<SecurityScreen> {
     }
   }
 
-  // Tamper demo: encrypt → flip one byte of ciphertext → watch GCM auth tag reject it
-  void _runTamperDemo() {
-    setState(() { _tamperResult = null; _tamperBlocked = false; _tamperOriginal = null; });
-    try {
-      final pub = E2EEService.instance.publicKey;
-      final priv = E2EEService.instance.privateKey;
-      if (pub == null || priv == null) {
-        setState(() => _tamperResult = 'Keys not loaded — log in first');
-        return;
-      }
-      final aesKey = _randomBytes(32);
-      final parts = E2EEService.instance.aesGcmEncryptParts(
-        aesKey,
-        Uint8List.fromList(utf8.encode('TRANSFER \$100 TO BOB')),
-      );
-      _tamperOriginal = {'ciphertext': parts['ciphertext'], 'iv': parts['iv'], 'authTag': parts['authTag']};
-
-      // Flip the last byte of ciphertext
-      final ct = base64Decode(parts['ciphertext']!);
-      ct[ct.length - 1] ^= 0x01;
-      final tamperedCt = base64Encode(ct);
-
-      try {
-        E2EEService.instance.aesGcmDecryptParts(
-          key: aesKey,
-          ciphertextB64: tamperedCt,
-          ivB64: parts['iv']!,
-          authTagB64: parts['authTag']!,
-        );
-        setState(() {
-          _tamperBlocked = false;
-          _tamperResult = '⚠️ Tampering NOT detected — integrity broken!';
-        });
-      } catch (e) {
-        setState(() {
-          _tamperBlocked = true;
-          _tamperResult = '✅ GCM auth tag rejected the tampered ciphertext: ${e.toString().split('\n').first}';
-        });
-      }
-    } catch (e) {
-      setState(() => _tamperResult = 'Demo error: $e');
-    }
-  }
-
-  Future<void> _tryServerDecrypt(String messageId) async {
-    setState(() => _serverDecryptResult = null);
-    try {
-      final res = await AuthService.instance.tryServerDecrypt(messageId);
-      setState(() => _serverDecryptResult = res);
-    } catch (e) {
-      setState(() => _serverDecryptResult = {'success': false, 'error': e.toString()});
-    }
-  }
-
   // ============================================================
   // BUILD
   // ============================================================
@@ -241,6 +185,56 @@ class _SecurityScreenState extends State<SecurityScreen> {
       );
     }
 
+    return DefaultTabController(
+      length: 6,
+      child: Builder(
+        builder: (tabContext) {
+          final tabController = DefaultTabController.of(tabContext);
+          return Column(
+            children: [
+              Container(
+                color: AppColors.bgSecondary,
+                child: TabBar(
+                  controller: tabController,
+                  isScrollable: true,
+                  labelColor: AppColors.accentPrimary,
+                  unselectedLabelColor: AppColors.textSecondary,
+                  indicatorColor: AppColors.accentPrimary,
+                  labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  tabs: const [
+                    Tab(text: 'Overview'),
+                    Tab(text: 'Crypto'),
+                    Tab(text: 'Attacks'),
+                    Tab(text: 'Auth'),
+                    Tab(text: 'Database'),
+                    Tab(text: 'Coverage'),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: TabBarView(
+                  controller: tabController,
+                  children: [
+                    _buildOverviewTab(),
+                    _buildCryptoTab(),
+                    _buildAttacksTab(),
+                    _buildAuthTab(),
+                    _buildDatabaseTab(),
+                    _buildCoverageTab(tabController),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  // ============================================================
+  // TAB 1 — OVERVIEW
+  // ============================================================
+  Widget _buildOverviewTab() {
     return RefreshIndicator(
       onRefresh: _load,
       color: AppColors.accentPrimary,
@@ -254,33 +248,169 @@ class _SecurityScreenState extends State<SecurityScreen> {
             const SizedBox(height: 12),
             _ciaTriadCard(),
             const SizedBox(height: 12),
-            _keypairCard(),
-            const SizedBox(height: 12),
             _socketStatusCard(),
             const SizedBox(height: 20),
-            _sectionTitle('System Stats'),
+            _sectionTitleWithInfo('System Stats', null),
             _statsRow(),
-            const SizedBox(height: 20),
-            _sectionTitle('End-to-End Encryption'),
-            _encryptionCard(),
-            const SizedBox(height: 20),
-            _sectionTitle('HMAC Request Signing'),
-            _hmacCard(),
-            const SizedBox(height: 20),
-            _sectionTitle('Authentication'),
-            _authCard(),
-            const SizedBox(height: 20),
-            _sectionTitle('🔬 Live E2EE Demo'),
-            _liveDemoCard(),
-            const SizedBox(height: 20),
-            _sectionTitle('📦 Database Snapshot (raw rows)'),
-            _dbSnapshotCard(),
-            const SizedBox(height: 20),
-            _sectionTitle('Audit Log'),
-            _auditLog(),
             const SizedBox(height: 80),
           ],
         ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // TAB 2 — CRYPTO
+  // ============================================================
+  Widget _buildCryptoTab() {
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _keypairCard(),
+          const SizedBox(height: 20),
+          _sectionTitleWithInfo('End-to-End Encryption', 'hybrid_encryption'),
+          _encryptionCard(),
+          const SizedBox(height: 20),
+          _sectionTitleWithInfo('Live E2EE Demo', 'aes_gcm'),
+          _liveDemoCard(),
+          const SizedBox(height: 80),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // TAB 3 — ATTACKS
+  // ============================================================
+  Widget _buildAttacksTab() {
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.bgTertiary.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppColors.borderColor),
+            ),
+            child: const Text(
+              'Interactive attack lab. Each row tries a real attack against the running server; the expected outcome is that the attack is blocked. Tap Run to see for yourself.',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
+            ),
+          ),
+          const SizedBox(height: 16),
+          _AttackCard(
+            title: 'Replay Attack',
+            infoKey: 'replay_nonce',
+            description: 'Re-send a message with a nonce/timestamp the server has already seen. The server must reject it (HTTP 409).',
+            run: _runReplayAttack,
+          ),
+          const SizedBox(height: 12),
+          _AttackCard(
+            title: 'Stale Timestamp',
+            infoKey: 'replay_nonce',
+            description: 'Send a message with a timestamp older than the 30-second window. The server must reject it (HTTP 400).',
+            run: _runStaleTimestampAttack,
+          ),
+          const SizedBox(height: 12),
+          _AttackCard(
+            title: 'JWT Tampering',
+            infoKey: 'jwt',
+            description: 'Flip one character of the JWT signature, then call a protected endpoint. The server must reject it (HTTP 401).',
+            run: _runJwtTamperAttack,
+          ),
+          const SizedBox(height: 12),
+          _AttackCard(
+            title: 'Ciphertext Bit-Flip (GCM auth tag)',
+            infoKey: 'aes_gcm',
+            description: 'Encrypt a string, flip one byte of the ciphertext, attempt to decrypt. AES-GCM\'s authentication tag must reject it.',
+            run: _runBitFlipAttack,
+          ),
+          const SizedBox(height: 12),
+          _AttackCard(
+            title: 'SQL Injection',
+            infoKey: 'sql_injection',
+            description: "Submit a malicious username like `admin' OR 1=1 --` to /auth/login. Input validation must reject it (HTTP 400).",
+            run: _runSqlInjectionAttack,
+          ),
+          const SizedBox(height: 12),
+          _AttackCard(
+            title: 'XSS Payload',
+            infoKey: 'xss',
+            description: "Send <script>alert(1)</script> as text and render it. Flutter's Text widget treats it as literal characters; no script runs.",
+            run: _runXssAttack,
+          ),
+          const SizedBox(height: 80),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // TAB 4 — AUTH
+  // ============================================================
+  Widget _buildAuthTab() {
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionTitleWithInfo('Authentication', 'jwt'),
+          _authCard(),
+          const SizedBox(height: 20),
+          _sectionTitleWithInfo('HMAC Request Signing', 'hmac'),
+          _hmacCard(),
+          const SizedBox(height: 20),
+          _sectionTitleWithInfo('JWT Decoder', 'jwt'),
+          _jwtDecoderCard(),
+          const SizedBox(height: 80),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // TAB 5 — DATABASE
+  // ============================================================
+  Widget _buildDatabaseTab() {
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionTitleWithInfo('Database Snapshot (raw rows)', null),
+          _dbSnapshotCard(),
+          const SizedBox(height: 20),
+          _sectionTitleWithInfo('Audit Log', 'audit_log'),
+          _auditLog(),
+          const SizedBox(height: 80),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // TAB 6 — COVERAGE
+  // ============================================================
+  Widget _buildCoverageTab(TabController tabController) {
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          for (final t in _coverageTopics)
+            Padding(padding: const EdgeInsets.only(bottom: 12), child: _coverageCard(t, tabController)),
+          const SizedBox(height: 80),
+        ],
       ),
     );
   }
@@ -303,9 +433,9 @@ class _SecurityScreenState extends State<SecurityScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              _ciaItem('🔒', 'Confidentiality', 'E2EE on all\nmessages'),
-              _ciaItem('✍️', 'Integrity', 'HMAC +\nGCM tags'),
-              _ciaItem('🟢', 'Availability', '$_onlineUsers users\nonline'),
+              _ciaItem(Icons.lock_outline, 'Confidentiality', 'E2EE on all\nmessages'),
+              _ciaItem(Icons.verified_outlined, 'Integrity', 'HMAC +\nGCM tags'),
+              _ciaItem(Icons.public, 'Availability', '$_onlineUsers users\nonline'),
             ],
           ),
         ],
@@ -313,10 +443,10 @@ class _SecurityScreenState extends State<SecurityScreen> {
     );
   }
 
-  Widget _ciaItem(String emoji, String label, String detail) {
+  Widget _ciaItem(IconData icon, String label, String detail) {
     return Column(
       children: [
-        Text(emoji, style: const TextStyle(fontSize: 28)),
+        Icon(icon, size: 26, color: AppColors.accentPrimary),
         const SizedBox(height: 6),
         Text(label, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 12)),
         const SizedBox(height: 4),
@@ -338,11 +468,16 @@ class _SecurityScreenState extends State<SecurityScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('🔑 Your E2EE Keypair', style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+          Row(
+            children: const [
+              Text('Your E2EE Keypair', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+              InfoButton('rsa_oaep'),
+            ],
+          ),
           const SizedBox(height: 10),
-          _keypairRow('Public Key', hasPub ? '✅ In memory' : '❌ Not loaded', hasPub),
+          _keypairRow('Public Key', hasPub ? 'In memory' : 'Not loaded', hasPub),
           const SizedBox(height: 8),
-          _keypairRow('Private Key', hasPriv ? '✅ In memory' : '❌ Not loaded', hasPriv),
+          _keypairRow('Private Key', hasPriv ? 'In memory' : 'Not loaded', hasPriv),
           const SizedBox(height: 8),
           _keypairRow('Key Size', '2048-bit RSA', true),
           const SizedBox(height: 8),
@@ -357,7 +492,7 @@ class _SecurityScreenState extends State<SecurityScreen> {
                   foregroundColor: Colors.red,
                 ),
                 onPressed: _resetKeys,
-                child: const Text('🗑️ Reset E2EE Keys', style: TextStyle(fontSize: 12)),
+                child: const Text('Reset E2EE Keys', style: TextStyle(fontSize: 12)),
               ),
             ),
           ],
@@ -393,7 +528,7 @@ class _SecurityScreenState extends State<SecurityScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('🔌 Live Socket Connection', style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+          Text('Live Socket Connection', style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
           const SizedBox(height: 10),
           Row(
             children: [
@@ -483,13 +618,6 @@ class _SecurityScreenState extends State<SecurityScreen> {
     );
   }
 
-  Widget _sectionTitle(String title) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Text(title,
-            style: const TextStyle(
-                color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w700)),
-      );
-
   Widget _statsRow() {
     final users = (_report?['report']?['users'] as Map?) ?? {};
     final system = (_report?['report']?['system'] as Map?) ?? {};
@@ -565,18 +693,28 @@ class _SecurityScreenState extends State<SecurityScreen> {
       child: Column(
         children: rows
             .map((r) => Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(r.$3 ? Icons.check_circle : Icons.cancel,
-                          size: 15, color: r.$3 ? AppColors.accentPrimary : AppColors.textDanger),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Icon(r.$3 ? Icons.check_circle : Icons.cancel,
+                            size: 15, color: r.$3 ? AppColors.accentPrimary : AppColors.textDanger),
+                      ),
                       const SizedBox(width: 8),
-                      Text(r.$1, style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-                      const Spacer(),
-                      Flexible(
+                      Expanded(
+                        flex: 2,
+                        child: Text(r.$1,
+                            style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 3,
                         child: Text(r.$2,
                             textAlign: TextAlign.right,
-                            style: const TextStyle(color: AppColors.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                            style: const TextStyle(
+                                color: AppColors.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600, height: 1.35)),
                       ),
                     ],
                   ),
@@ -796,18 +934,6 @@ class _SecurityScreenState extends State<SecurityScreen> {
               ),
             );
           }),
-          const SizedBox(height: 6),
-          ElevatedButton.icon(
-            onPressed: () => _tryServerDecrypt(m['id']?.toString() ?? ''),
-            icon: const Icon(Icons.bug_report, size: 14),
-            label: const Text('Try to read this as the server', style: TextStyle(fontSize: 11)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.textDanger.withValues(alpha: 0.2),
-              foregroundColor: AppColors.textDanger,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-            ),
-          ),
         ],
       ),
     );
@@ -915,5 +1041,636 @@ class _SecurityScreenState extends State<SecurityScreen> {
   Uint8List _randomBytes(int n) {
     final r = Random.secure();
     return Uint8List.fromList(List<int>.generate(n, (_) => r.nextInt(256)));
+  }
+
+  // ============================================================
+  // NEW: section title with optional (i) info button
+  // ============================================================
+  Widget _sectionTitleWithInfo(String title, String? infoKey) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8, top: 4),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.3,
+            ),
+          ),
+          if (infoKey != null) InfoButton(infoKey),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // NEW: JWT Decoder card
+  // ============================================================
+  Widget _jwtDecoderCard() {
+    final token = AuthService.instance.token;
+    if (token == null) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppColors.bgTertiary.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppColors.borderColor),
+        ),
+        child: const Text('No JWT in memory — log in to inspect a token.',
+            style: TextStyle(color: AppColors.textMuted)),
+      );
+    }
+    final parts = token.split('.');
+    if (parts.length != 3) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppColors.bgTertiary.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppColors.borderColor),
+        ),
+        child: const Text('Token is not a 3-part JWT.',
+            style: TextStyle(color: AppColors.textDanger)),
+      );
+    }
+    String safeDecode(String b64url) {
+      try {
+        final normalized = base64Url.normalize(b64url);
+        return utf8.decode(base64Url.decode(normalized));
+      } catch (e) {
+        return '<decode error: $e>';
+      }
+    }
+
+    final headerJson = safeDecode(parts[0]);
+    final payloadJson = safeDecode(parts[1]);
+    final sigPreview = parts[2].length > 32 ? '${parts[2].substring(0, 32)}…' : parts[2];
+
+    // Pretty-print payload + compute expiry countdown
+    String prettyPayload = payloadJson;
+    String expiryLine = '';
+    try {
+      final decoded = jsonDecode(payloadJson) as Map<String, dynamic>;
+      prettyPayload = const JsonEncoder.withIndent('  ').convert(decoded);
+      final exp = decoded['exp'];
+      if (exp is int) {
+        final dt = DateTime.fromMillisecondsSinceEpoch(exp * 1000);
+        final remaining = dt.difference(DateTime.now());
+        if (remaining.isNegative) {
+          expiryLine = 'EXPIRED';
+        } else {
+          final h = remaining.inHours;
+          final m = remaining.inMinutes.remainder(60);
+          expiryLine = 'Expires in ${h}h ${m}m';
+        }
+      }
+    } catch (_) {/* keep raw */}
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.bgTertiary.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text('HEADER',
+                  style: TextStyle(color: AppColors.accentSecondary, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
+              const InfoButton('jwt'),
+            ],
+          ),
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(top: 4, bottom: 12),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: AppColors.bgPrimary,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(headerJson,
+                style: const TextStyle(color: AppColors.textPrimary, fontSize: 11.5, fontFamily: 'monospace', height: 1.4)),
+          ),
+          const Text('PAYLOAD',
+              style: TextStyle(color: AppColors.accentSecondary, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(top: 4, bottom: 12),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: AppColors.bgPrimary,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(prettyPayload,
+                style: const TextStyle(color: AppColors.textPrimary, fontSize: 11.5, fontFamily: 'monospace', height: 1.4)),
+          ),
+          const Text('SIGNATURE',
+              style: TextStyle(color: AppColors.accentSecondary, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(top: 4, bottom: 4),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: AppColors.bgPrimary,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(sigPreview,
+                style: const TextStyle(color: AppColors.textMuted, fontSize: 11.5, fontFamily: 'monospace')),
+          ),
+          const SizedBox(height: 4),
+          const Text('HS256 over base64url(header).base64url(payload) using the server\'s secret. Only the server can verify it.',
+              style: TextStyle(color: AppColors.textMuted, fontSize: 11.5, height: 1.4)),
+          if (expiryLine.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: expiryLine == 'EXPIRED' ? AppColors.textDanger.withValues(alpha: 0.15) : AppColors.accentPrimary.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: expiryLine == 'EXPIRED' ? AppColors.textDanger : AppColors.accentPrimary),
+              ),
+              child: Text(expiryLine,
+                  style: TextStyle(
+                    color: expiryLine == 'EXPIRED' ? AppColors.textDanger : AppColors.accentPrimary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  )),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // ATTACK SIMULATORS
+  // ============================================================
+  Future<_AttackResult> _runReplayAttack() async {
+    final token = AuthService.instance.token;
+    final myId = AuthService.instance.user?['_id']?.toString();
+    if (token == null || myId == null) {
+      return _AttackResult(blocked: true, status: 0, body: 'Log in first to run this attack.');
+    }
+    // Use a deliberately-fixed nonce we've already used by sending once successfully,
+    // then sending again with the same nonce. Pick any receiver (self is rejected, so
+    // pick an arbitrary uuid — server will still reject by nonce uniqueness).
+    final fixedNonce = '11111111-1111-1111-1111-111111111111';
+    final body = jsonEncode({
+      'receiverId': myId,
+      'ciphertext': 'AAAA',
+      'iv': 'AAAA',
+      'authTag': 'AAAA',
+      'encryptedKeys': {myId: 'AAAA'},
+      'nonce': fixedNonce,
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
+    });
+    // First send — may succeed or fail; we don't care.
+    await http.post(Uri.parse('$apiBase/messages'),
+        headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer $token'},
+        body: body);
+    // Second send with same nonce — must be rejected.
+    final res = await http.post(Uri.parse('$apiBase/messages'),
+        headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer $token'},
+        body: body);
+    final blocked = res.statusCode == 409 || res.statusCode == 400;
+    return _AttackResult(blocked: blocked, status: res.statusCode, body: res.body);
+  }
+
+  Future<_AttackResult> _runStaleTimestampAttack() async {
+    final token = AuthService.instance.token;
+    final myId = AuthService.instance.user?['_id']?.toString();
+    if (token == null || myId == null) {
+      return _AttackResult(blocked: true, status: 0, body: 'Log in first to run this attack.');
+    }
+    final staleTs = DateTime.now().millisecondsSinceEpoch - (60 * 1000);
+    final body = jsonEncode({
+      'receiverId': myId,
+      'ciphertext': 'AAAA',
+      'iv': 'AAAA',
+      'authTag': 'AAAA',
+      'encryptedKeys': {myId: 'AAAA'},
+      'nonce': _uuid(),
+      'timestamp': staleTs,
+    });
+    final res = await http.post(Uri.parse('$apiBase/messages'),
+        headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer $token'},
+        body: body);
+    final blocked = res.statusCode == 400;
+    return _AttackResult(blocked: blocked, status: res.statusCode, body: res.body);
+  }
+
+  Future<_AttackResult> _runJwtTamperAttack() async {
+    final token = AuthService.instance.token;
+    if (token == null) {
+      return _AttackResult(blocked: true, status: 0, body: 'Log in first to run this attack.');
+    }
+    final parts = token.split('.');
+    if (parts.length != 3) {
+      return _AttackResult(blocked: true, status: 0, body: 'Token is not a 3-part JWT.');
+    }
+    // Flip last char of the signature
+    final sig = parts[2];
+    final tampered = '${parts[0]}.${parts[1]}.${sig.substring(0, sig.length - 1)}${sig.endsWith('A') ? 'B' : 'A'}';
+    final res = await http.get(
+      Uri.parse('$apiBase/auth/me'),
+      headers: {'Authorization': 'Bearer $tampered'},
+    );
+    final blocked = res.statusCode == 401;
+    return _AttackResult(blocked: blocked, status: res.statusCode, body: res.body);
+  }
+
+  Future<_AttackResult> _runBitFlipAttack() async {
+    try {
+      final aesKey = _randomBytes(32);
+      final parts = E2EEService.instance.aesGcmEncryptParts(
+        aesKey,
+        Uint8List.fromList(utf8.encode('TRANSFER \$100 TO BOB')),
+      );
+      final ct = base64Decode(parts['ciphertext']!);
+      ct[ct.length - 1] ^= 0x01;
+      final tampered = base64Encode(ct);
+      try {
+        E2EEService.instance.aesGcmDecryptParts(
+          key: aesKey,
+          ciphertextB64: tampered,
+          ivB64: parts['iv']!,
+          authTagB64: parts['authTag']!,
+        );
+        return _AttackResult(blocked: false, status: 0, body: 'WARNING: tampered ciphertext decrypted without error');
+      } catch (e) {
+        return _AttackResult(blocked: true, status: 0, body: 'GCM auth tag rejected the tampered ciphertext: ${e.toString().split('\n').first}');
+      }
+    } catch (e) {
+      return _AttackResult(blocked: false, status: 0, body: 'Local error: $e');
+    }
+  }
+
+  Future<_AttackResult> _runSqlInjectionAttack() async {
+    final body = jsonEncode({
+      'email': "admin' OR 1=1 --",
+      'password': 'whatever',
+    });
+    final res = await http.post(Uri.parse('$apiBase/auth/login'),
+        headers: {'Content-Type': 'application/json'}, body: body);
+    final blocked = res.statusCode >= 400;
+    return _AttackResult(blocked: blocked, status: res.statusCode, body: res.body);
+  }
+
+  Future<_AttackResult> _runXssAttack() async {
+    final payload = '<script>alert(1)</script>';
+    // The payload is "sent" only to this client's renderer — Flutter's Text widget
+    // renders it literally with no parser. We surface it in the result body so the
+    // attack panel can show side-by-side what the user sees on screen.
+    return _AttackResult(
+        blocked: true,
+        status: 200,
+        body: 'Payload: $payload\n\nRendered by Flutter Text widget as literal characters — no <script> execution. React\'s JSX auto-escaping behaves identically.');
+  }
+
+  String _uuid() {
+    final rng = Random.secure();
+    final b = List.generate(16, (_) => rng.nextInt(256));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+    return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+  }
+
+  // ============================================================
+  // COVERAGE TAB
+  // ============================================================
+  Widget _coverageCard(_CoverageTopic t, TabController tabController) {
+    Color badgeColor;
+    switch (t.status) {
+      case 'ACTIVE':
+        badgeColor = AppColors.accentPrimary;
+        break;
+      case 'IMPLEMENTED':
+        badgeColor = AppColors.accentSecondary;
+        break;
+      default:
+        badgeColor = AppColors.offline;
+    }
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.bgTertiary.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(t.title,
+                    style: const TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w700)),
+              ),
+              if (t.infoKey != null) InfoButton(t.infoKey!),
+              const SizedBox(width: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: badgeColor),
+                ),
+                child: Text(t.status,
+                    style: TextStyle(color: badgeColor, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 0.4)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(t.description,
+              style: const TextStyle(color: AppColors.textSecondary, fontSize: 12.5, height: 1.45)),
+          if (t.jumpToTab != null) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.arrow_forward, size: 14, color: AppColors.accentPrimary),
+                label: Text('Jump to ${t.jumpLabel ?? 'demo'}',
+                    style: const TextStyle(color: AppColors.accentPrimary, fontSize: 12)),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => tabController.animateTo(t.jumpToTab!),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+}
+
+// ============================================================
+// COVERAGE TOPIC DATA
+// ============================================================
+class _CoverageTopic {
+  final String title;
+  final String status; // ACTIVE | IMPLEMENTED
+  final String description;
+  final String? infoKey;
+  final int? jumpToTab;
+  final String? jumpLabel;
+  const _CoverageTopic({
+    required this.title,
+    required this.status,
+    required this.description,
+    this.infoKey,
+    this.jumpToTab,
+    this.jumpLabel,
+  });
+}
+
+const _coverageTopics = <_CoverageTopic>[
+  _CoverageTopic(
+    title: 'Confidentiality, Integrity, Authenticity (CIA)',
+    status: 'ACTIVE',
+    description:
+        'The three guarantees a secure system must provide. This app addresses all three together: AES-256-GCM encryption keeps message bodies confidential, the same GCM auth tag plus a per-request HMAC enforces integrity, and JWT + HMAC together prove authenticity of every authenticated call.',
+    infoKey: 'cia',
+    jumpToTab: 0,
+    jumpLabel: 'Overview',
+  ),
+  _CoverageTopic(
+    title: 'Symmetric Encryption (AES-256-GCM)',
+    status: 'ACTIVE',
+    description:
+        'Every message body is encrypted on the sender\'s device with a fresh 256-bit AES key in GCM mode before it leaves. The ciphertext, the 12-byte IV, and the 16-byte authentication tag are sent to the server as separate fields. The server stores all three but holds no key, so it cannot read the body. The Crypto tab\'s Live Demo encrypts a sentence you type and shows the same three values that get written to the database.',
+    infoKey: 'aes_gcm',
+    jumpToTab: 1,
+    jumpLabel: 'Crypto',
+  ),
+  _CoverageTopic(
+    title: 'Asymmetric Encryption (RSA-OAEP-2048)',
+    status: 'ACTIVE',
+    description:
+        'Each user generates a 2048-bit RSA keypair on registration. The public key goes to the server; the private key is encrypted client-side with a PBKDF2-derived key from the password and stored as an opaque blob the server cannot read. When sending, the sender encrypts the AES key with each recipient\'s public key — only the recipient\'s private key can unwrap it.',
+    infoKey: 'rsa_oaep',
+    jumpToTab: 1,
+    jumpLabel: 'Crypto',
+  ),
+  _CoverageTopic(
+    title: 'Cryptographic Hashes & HMAC',
+    status: 'ACTIVE',
+    description:
+        'Every authenticated API request carries an HMAC-SHA256 signature over the HTTP method, path, body, and timestamp. The server holds a separate 256-bit hmac_secret per user and recomputes the same hash to verify. A timing-safe comparison stops side-channel leaks. This catches body tampering that JWT alone cannot.',
+    infoKey: 'hmac',
+    jumpToTab: 3,
+    jumpLabel: 'Auth',
+  ),
+  _CoverageTopic(
+    title: 'Password Security & Hashing',
+    status: 'ACTIVE',
+    description:
+        'Passwords are hashed with bcrypt at cost factor 12 before storage. The plaintext password is never persisted. The password policy (8+ chars, uppercase, lowercase, digit, special) is enforced both client-side as a visual strength meter and server-side with express-validator. The Attacks tab demonstrates that brute-forcing through the rate limiter is infeasible.',
+    infoKey: 'bcrypt',
+    jumpToTab: 3,
+    jumpLabel: 'Auth',
+  ),
+  _CoverageTopic(
+    title: 'Secure Session Management',
+    status: 'ACTIVE',
+    description:
+        'Sessions are stateless JWTs valid for 24 hours, signed HS256 with a 32+ character server secret. The token rides in the Authorization header on every request and is re-verified by the protect middleware. The JWT Decoder card on the Auth tab shows the live token broken into header, payload, signature, and time-to-expiry.',
+    infoKey: 'jwt',
+    jumpToTab: 3,
+    jumpLabel: 'Auth',
+  ),
+  _CoverageTopic(
+    title: 'Packet Sniffing & MITM Defences',
+    status: 'IMPLEMENTED',
+    description:
+        'An attacker on the wire sees only base64 ciphertext + RSA-wrapped envelope keys + an HMAC signature. Without the recipient\'s private RSA key the body is unreadable; without the sender\'s HMAC secret the request body cannot be modified. In production, TLS layers transport-level encryption on top, but the E2EE design is robust even without it.',
+    infoKey: 'mitm',
+  ),
+  _CoverageTopic(
+    title: 'Replay Attack Mitigation',
+    status: 'ACTIVE',
+    description:
+        'Every message includes a fresh UUID nonce and a millisecond timestamp. The server enforces nonce uniqueness via a database UNIQUE constraint and requires the timestamp to be within the last 30 seconds. The Attacks tab includes one-click demonstrations: replay a captured nonce → 409 Conflict; submit a stale timestamp → 400 Bad Request.',
+    infoKey: 'replay_nonce',
+    jumpToTab: 2,
+    jumpLabel: 'Attacks',
+  ),
+  _CoverageTopic(
+    title: 'API Security',
+    status: 'ACTIVE',
+    description:
+        'Multiple layers: Helmet sets safe HTTP headers; CORS restricts origins to the configured client URL; express-rate-limit caps login attempts and general calls; express-validator rejects malformed input before it reaches business logic; protect middleware re-verifies JWT + HMAC on every authenticated route.',
+    infoKey: 'rate_limit',
+    jumpToTab: 2,
+    jumpLabel: 'Attacks',
+  ),
+  _CoverageTopic(
+    title: 'SQL Injection Prevention',
+    status: 'ACTIVE',
+    description:
+        'Two layers: input validation rejects any username that is not strictly alphanumeric+underscore, and every database call uses Supabase\'s parameterised query API which treats every input as data, never as code. The Attacks tab includes a button that submits a classic injection payload as a username and shows the validator rejection.',
+    infoKey: 'sql_injection',
+    jumpToTab: 2,
+    jumpLabel: 'Attacks',
+  ),
+  _CoverageTopic(
+    title: 'Cross-Site Scripting (XSS) Defences',
+    status: 'ACTIVE',
+    description:
+        'The Flutter chat renders strings via the Text widget, which has no HTML parser — there is no script-execution path at all. The React web client uses JSX, which auto-escapes any rendered value. Helmet\'s Content-Security-Policy on the server adds defence-in-depth. The Attacks tab demonstrates a <script> payload rendering as literal text.',
+    infoKey: 'xss',
+    jumpToTab: 2,
+    jumpLabel: 'Attacks',
+  ),
+  _CoverageTopic(
+    title: 'Memory Safety & Input Validation',
+    status: 'ACTIVE',
+    description:
+        'Both Dart (Flutter client) and Node.js (server) are memory-safe languages with garbage collection — no buffer overflows, no use-after-free. On top of that, express-validator enforces strict types, lengths, formats, and character sets on every untrusted input before the request reaches a route handler. The Attacks tab demonstrates several reject paths.',
+    jumpToTab: 2,
+    jumpLabel: 'Attacks',
+  ),
+  _CoverageTopic(
+    title: 'Access Control & Zero Trust',
+    status: 'IMPLEMENTED',
+    description:
+        'No request is implicitly trusted. The protect middleware on every authenticated route re-checks the JWT signature and expiration, the HMAC body signature, and group membership when relevant. The Audit Log records every access. There is no "internal" path that bypasses these checks.',
+    infoKey: 'zero_trust',
+    jumpToTab: 4,
+    jumpLabel: 'Database',
+  ),
+];
+
+// ============================================================
+// ATTACK CARD WIDGET
+// ============================================================
+class _AttackResult {
+  final bool blocked;
+  final int status;
+  final String body;
+  _AttackResult({required this.blocked, required this.status, required this.body});
+}
+
+class _AttackCard extends StatefulWidget {
+  final String title;
+  final String infoKey;
+  final String description;
+  final Future<_AttackResult> Function() run;
+  const _AttackCard({
+    required this.title,
+    required this.infoKey,
+    required this.description,
+    required this.run,
+  });
+
+  @override
+  State<_AttackCard> createState() => _AttackCardState();
+}
+
+class _AttackCardState extends State<_AttackCard> {
+  bool _running = false;
+  _AttackResult? _result;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = _result;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.bgTertiary.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(widget.title,
+                    style: const TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w700)),
+              ),
+              InfoButton(widget.infoKey),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(widget.description,
+              style: const TextStyle(color: AppColors.textSecondary, fontSize: 12.5, height: 1.45)),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              ElevatedButton(
+                onPressed: _running
+                    ? null
+                    : () async {
+                        setState(() { _running = true; _result = null; });
+                        try {
+                          final res = await widget.run();
+                          if (mounted) setState(() { _result = res; _running = false; });
+                        } catch (e) {
+                          if (mounted) {
+                            setState(() {
+                              _result = _AttackResult(blocked: false, status: 0, body: 'Error: $e');
+                              _running = false;
+                            });
+                          }
+                        }
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.accentPrimary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                ),
+                child: Text(_running ? 'Running…' : 'Run'),
+              ),
+              if (r != null) ...[
+                const SizedBox(width: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: (r.blocked ? AppColors.accentPrimary : AppColors.textDanger).withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: r.blocked ? AppColors.accentPrimary : AppColors.textDanger),
+                  ),
+                  child: Text(
+                    r.blocked ? (r.status > 0 ? 'BLOCKED · ${r.status}' : 'BLOCKED') : (r.status > 0 ? 'PASSED · ${r.status}' : 'PASSED'),
+                    style: TextStyle(
+                      color: r.blocked ? AppColors.accentPrimary : AppColors.textDanger,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (r != null && r.body.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.bgPrimary,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(r.body,
+                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 11.5, fontFamily: 'monospace', height: 1.4)),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }

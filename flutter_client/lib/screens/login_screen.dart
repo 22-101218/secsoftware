@@ -147,7 +147,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    _registerMode ? 'Join SecureChat today' : 'Sign in to continue',
+                    _registerMode ? 'Join REDACTED today' : 'Sign in to continue',
                     style: const TextStyle(color: AppColors.textSecondary, fontSize: 14),
                   ),
                   const SizedBox(height: 32),

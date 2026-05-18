@@ -77,14 +77,14 @@ function setupSocket(io) {
       const receiverId = typeof data === 'string' ? data : data?.receiverId;
       const groupId = typeof data !== 'string' ? data?.groupId : null;
       if (!receiverId && !groupId) return;
+      // SAFETY: never bounce a typing event back to the sender themselves
+      if (receiverId === userId) return;
 
       if (groupId) {
-        // Broadcast to group room
         socket.to(`group:${groupId}`).emit('user-typing', { userId, groupId });
       } else {
-        // DM: send to specific user
         const receiverSocketId = onlineUsers.get(receiverId);
-        if (receiverSocketId) {
+        if (receiverSocketId && receiverSocketId !== socket.id) {
           io.to(receiverSocketId).emit('user-typing', { userId });
         }
       }
@@ -94,14 +94,13 @@ function setupSocket(io) {
       const receiverId = typeof data === 'string' ? data : data?.receiverId;
       const groupId = typeof data !== 'string' ? data?.groupId : null;
       if (!receiverId && !groupId) return;
+      if (receiverId === userId) return;
 
       if (groupId) {
-        // Broadcast to group room
         socket.to(`group:${groupId}`).emit('user-stop-typing', { userId, groupId });
       } else {
-        // DM: send to specific user
         const receiverSocketId = onlineUsers.get(receiverId);
-        if (receiverSocketId) {
+        if (receiverSocketId && receiverSocketId !== socket.id) {
           io.to(receiverSocketId).emit('user-stop-typing', { userId });
         }
       }

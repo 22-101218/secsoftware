@@ -18,8 +18,8 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:pointycastle/export.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class E2EEService {
   E2EEService._();
@@ -27,9 +27,6 @@ class E2EEService {
 
   static const _kPrivKeyKey = 'e2ee_priv_jwk';
   static const _kPubKeyKey = 'e2ee_pub_jwk';
-  static const _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
-  );
 
   /// In-memory keypair for the current session.
   RSAPrivateKey? _privateKey;
@@ -42,23 +39,27 @@ class E2EEService {
   Future<void> clearKeys() async {
     _privateKey = null;
     _publicKey = null;
-    await _storage.delete(key: _kPrivKeyKey);
-    await _storage.delete(key: _kPubKeyKey);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kPrivKeyKey);
+    await prefs.remove(_kPubKeyKey);
   }
 
-  /// Persists the decrypted private key + public key to Android Keystore-backed
-  /// secure storage. Survives hot-restart and app cold-start.
+  /// Persists the keypair so it survives hot-restart and cold-start.
+  /// NOTE: SharedPreferences is NOT encrypted at rest — for production
+  /// switch to flutter_secure_storage (Android Keystore-backed).
   Future<void> persistKeys() async {
     if (_privateKey == null || _publicKey == null) return;
-    await _storage.write(key: _kPrivKeyKey, value: privateKeyToJwk(_privateKey!));
-    await _storage.write(key: _kPubKeyKey, value: publicKeyToJwk(_publicKey!));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kPrivKeyKey, privateKeyToJwk(_privateKey!));
+    await prefs.setString(_kPubKeyKey, publicKeyToJwk(_publicKey!));
   }
 
   /// Loads the persisted keypair into memory. Call on app start.
   Future<bool> loadPersistedKeys() async {
     try {
-      final priv = await _storage.read(key: _kPrivKeyKey);
-      final pub = await _storage.read(key: _kPubKeyKey);
+      final prefs = await SharedPreferences.getInstance();
+      final priv = prefs.getString(_kPrivKeyKey);
+      final pub = prefs.getString(_kPubKeyKey);
       if (priv == null || pub == null) return false;
       _privateKey = privateKeyFromJwk(priv);
       _publicKey = publicKeyFromJwk(pub);

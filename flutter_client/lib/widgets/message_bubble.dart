@@ -29,7 +29,8 @@ class MessageBubble extends StatelessWidget {
     final ts = message['createdAt']?.toString() ?? message['messageTimestamp']?.toString();
     final time = _formatTime(ts);
     final isRead = message['read'] == true;
-    final senderName = (message['sender'] as Map?)?['username']?.toString();
+    final s = message['sender'];
+    final senderName = s is Map ? s['username']?.toString() : null;
 
     return Align(
       alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,

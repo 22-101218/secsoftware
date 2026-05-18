@@ -13,16 +13,16 @@ void main() async {
     statusBarIconBrightness: Brightness.light,
   ));
   await AuthService.instance.load();
-  runApp(const SecureChatApp());
+  runApp(const RedactedApp());
 }
 
-class SecureChatApp extends StatelessWidget {
-  const SecureChatApp({super.key});
+class RedactedApp extends StatelessWidget {
+  const RedactedApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'SecureChat',
+      title: 'REDACTED',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,

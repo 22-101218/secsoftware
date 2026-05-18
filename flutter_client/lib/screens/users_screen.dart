@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
 import '../theme.dart';
@@ -17,16 +18,20 @@ class _UsersScreenState extends State<UsersScreen> {
   List<Map<String, dynamic>> _filtered = [];
   bool _loading = true;
   final _searchCtrl = TextEditingController();
+  Timer? _autoRefresh;
 
   @override
   void initState() {
     super.initState();
     _load();
     _searchCtrl.addListener(_filter);
+    // Refresh user list every 5 seconds so new signups appear without a manual pull-to-refresh
+    _autoRefresh = Timer.periodic(const Duration(seconds: 5), (_) => _silentRefresh());
   }
 
   @override
   void dispose() {
+    _autoRefresh?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -36,10 +41,30 @@ class _UsersScreenState extends State<UsersScreen> {
     if (mounted) {
       setState(() {
         _all = users;
-        _filtered = users;
+        _filtered = _applyFilter(users);
         _loading = false;
       });
     }
+  }
+
+  Future<void> _silentRefresh() async {
+    try {
+      final users = await AuthService.instance.getUsers();
+      if (!mounted) return;
+      setState(() {
+        _all = users;
+        _filtered = _applyFilter(users);
+      });
+    } catch (_) {/* silent */}
+  }
+
+  List<Map<String, dynamic>> _applyFilter(List<Map<String, dynamic>> src) {
+    final q = _searchCtrl.text.toLowerCase();
+    if (q.isEmpty) return src;
+    return src.where((u) {
+      return (u['username']?.toString().toLowerCase().contains(q) ?? false) ||
+          (u['email']?.toString().toLowerCase().contains(q) ?? false);
+    }).toList();
   }
 
   void _filter() {

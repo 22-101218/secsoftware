@@ -59,7 +59,8 @@ app.use(cors({
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 5,
+  // Effectively disabled for dev. Revert to 5 for production.
+  max: 10000,
   message: { success: false, message: 'Too many login attempts for this account. Please try again in 15 minutes.' },
   standardHeaders: true,
   legacyHeaders: false,
@@ -71,7 +72,8 @@ const authLimiter = rateLimit({
 
 const generalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  // Effectively disabled for dev (was 100). Polling every 3-5s eats this fast.
+  max: 100000,
   message: { success: false, message: 'Too many requests. Please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,

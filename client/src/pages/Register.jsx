@@ -84,14 +84,12 @@ export default function Register() {
     <div className="auth-container">
       <div className="auth-card">
         <div className="auth-logo">
-          <div className="auth-logo-icon">🔐</div>
           <h1>Redacted</h1>
           <p>Create your secure account</p>
         </div>
 
         {error && (
           <div className="auth-error" id="register-error">
-            <span>⚠️</span>
             <span>{error}</span>
           </div>
         )}

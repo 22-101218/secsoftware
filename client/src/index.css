@@ -1,5 +1,5 @@
 /* ========================================
-   Mini WhatsApp — Design System
+   REDACTED — Design System
    Dark-mode theme inspired by WhatsApp/Discord
    ======================================== */
 
@@ -8,47 +8,47 @@
 
 /* ---------- CSS Variables ---------- */
 :root {
-  /* Background Colors */
-  --bg-primary: #0b141a;
-  --bg-secondary: #111b21;
-  --bg-tertiary: #1f2c34;
-  --bg-hover: #2a3942;
-  --bg-active: #2a3942;
+  /* Background Colors — dark + pink palette (neutral dark, no purple tint) */
+  --bg-primary: #0a0a0a;
+  --bg-secondary: #141414;
+  --bg-tertiary: #1c1c1c;
+  --bg-hover: #262626;
+  --bg-active: #262626;
 
   /* Surface Colors */
-  --surface-card: rgba(17, 27, 33, 0.85);
-  --surface-glass: rgba(17, 27, 33, 0.6);
+  --surface-card: rgba(20, 20, 20, 0.85);
+  --surface-glass: rgba(20, 20, 20, 0.6);
   --surface-overlay: rgba(0, 0, 0, 0.5);
 
-  /* Accent Colors */
-  --accent-primary: #00a884;
-  --accent-primary-hover: #00c49a;
-  --accent-secondary: #53bdeb;
-  --accent-gradient: linear-gradient(135deg, #00a884, #53bdeb);
-  --accent-glow: 0 0 20px rgba(0, 168, 132, 0.3);
+  /* Accent Colors — vivid magenta-pink */
+  --accent-primary: #ff2d8b;
+  --accent-primary-hover: #ff4ca0;
+  --accent-secondary: #ff80ab;
+  --accent-gradient: linear-gradient(135deg, #ff2d8b, #ff80ab);
+  --accent-glow: 0 0 20px rgba(255, 45, 139, 0.35);
 
   /* Message Bubbles */
-  --bubble-sent: #005c4b;
-  --bubble-sent-hover: #006d59;
-  --bubble-received: #1f2c34;
-  --bubble-received-hover: #26363e;
+  --bubble-sent: #4a1230;
+  --bubble-sent-hover: #5a1638;
+  --bubble-received: #1f1830;
+  --bubble-received-hover: #281f3e;
 
   /* Text Colors */
   --text-primary: #e9edef;
-  --text-secondary: #8696a0;
-  --text-muted: #667781;
-  --text-accent: #00a884;
+  --text-secondary: #a08fb0;
+  --text-muted: #6b5d7a;
+  --text-accent: #ff2d8b;
   --text-danger: #ef4444;
-  --text-link: #53bdeb;
+  --text-link: #ff80ab;
 
   /* Border Colors */
-  --border-color: rgba(134, 150, 160, 0.15);
-  --border-light: rgba(134, 150, 160, 0.08);
+  --border-color: rgba(255, 128, 171, 0.2);
+  --border-light: rgba(255, 128, 171, 0.1);
 
   /* Status Colors */
-  --online: #00a884;
-  --offline: #667781;
-  --typing: #53bdeb;
+  --online: #ff2d8b;
+  --offline: #6b5d7a;
+  --typing: #ff80ab;
 
   /* Shadows */
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
@@ -1196,6 +1196,7 @@ input, button, textarea {
 
 .sec-header-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
 }
 
@@ -1216,15 +1217,14 @@ input, button, textarea {
 }
 
 .sec-close-btn {
-  background: none;
+  background: var(--bg-tertiary);
   border: 1px solid var(--border-color);
   color: var(--text-secondary);
-  width: 32px;
-  height: 32px;
+  padding: 6px 14px;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 1rem;
-  display: flex;
+  font-size: 0.78rem;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   transition: all var(--transition-fast);
